@@ -105,6 +105,8 @@ assert.match(el('#content').innerHTML,/value="custom" selected/);
 assert.equal(vm.runInContext('CREDIT_PRESETS.pro500.credits',sandbox),126000);
 assert.match(el('#content').innerHTML,/自定义/);
 assert.match(el('#content').innerHTML,/美元/);
+assert.match(el('#content').innerHTML,/套餐参考消耗倍率/);
+vm.runInContext("updatePricingInput({dataset:{allowanceMultiplier:'0'},value:'0.5'})",sandbox);
 // Edits survive subsequent renders and are sent with the original revision.
 vm.runInContext("updatePricingInput({dataset:{priceModel:'0',priceUnit:'usd',priceField:'cached_multiplier'},value:'0.2'});render();",sandbox);
 assert.equal(vm.runInContext('pricingEditor.draft.models[0].usd.cached_multiplier',sandbox),.2);
@@ -133,6 +135,7 @@ sandbox.fetch=async(url,options)=>{sent.push({url,options});return{ok:true,json:
   assert.equal(sent[0].url,'/api/pricing');
   assert.equal(sent[0].options.headers['X-Token-Lens'],'1');
   assert.equal(JSON.parse(sent[0].options.body).models[0].usd.cached_multiplier,.2);
+  assert.equal(JSON.parse(sent[0].options.body).models[0].allowance_multiplier,.5);
   assert.equal(JSON.parse(sent[0].options.body).revision,'revision-1');
   assert.deepEqual(JSON.parse(sent[0].options.body).credit_reference,{name:'新套餐',credits:12600});
   assert.equal(vm.runInContext('creditsShare(25200)',sandbox),'200.0%');
@@ -154,5 +157,10 @@ sandbox.fetch=async(url,options)=>{sent.push({url,options});return{ok:true,json:
   assert.deepEqual(JSON.parse(sent[3].options.body).credit_reference,{name:'7 天 $500 套餐等价',credits:126000});
   assert.equal(vm.runInContext('creditsShare(126000)',sandbox),'100.0%');
   assert.equal(vm.runInContext('DEFAULT_CREDIT_REFERENCE.credits',sandbox),50400);
+  vm.runInContext("state.data={credit_reference:{name:'plan',credits:50400}}",sandbox);
+  sandbox.discounted={costs:{credits:{...unit(25200),reference_total:8400},usd:unit(1008)}};
+  assert.match(vm.runInContext('costCell(discounted,"credits")',sandbox),/16.7%/);
+  assert.match(vm.runInContext('metrics(discounted)',sandbox),/16.7%/);
+  assert.match(vm.runInContext('costCell(discounted,"credits")',sandbox),/25,200.0/);
   console.log('Pricing UI: partial totals, unit sorting, draft preservation and save passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

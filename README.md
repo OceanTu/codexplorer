@@ -117,10 +117,11 @@ python3 -B app.py uninstall-hooks
 
 按每条请求计算，再按每日、模型、session、turn、执行 turn 聚合。令 I 为输入、C 为缓存读取、W 为缓存写入、O 为输出、R 为推理，则五个互斥分类为 `I-C-W, C, W, O-R, R`。各分类乘以对应基价和倍率，再除以 1,000,000。只在展示时格式化小数，聚合前不舍入。工具返回字符数不参与计费；已有 token 总量不变。
 
-默认费率核对日期 **2026-11-18**：
+GPT-6.3 新增费率核对日期 **2026-12-15**（旧模型保留历史预设）：
 
 | 模型 | Credits 普通输入 / 百万 | USD 普通输入 / 百万 | 缓存读取倍率 | 输出 / 推理倍率 |
 | --- | ---: | ---: | ---: | ---: |
+| gpt-6.3-astra | 200 | $8 | 0.05 | 5 |
 | gpt-6.2-astra | 200 | $8 | 0.05 | 5 |
 | gpt-6.2-sol | 50 | $2 | 0.05 | 5 |
 | gpt-6-astra | 250 | $10 | 0.1 | 5 |
@@ -132,10 +133,10 @@ python3 -B app.py uninstall-hooks
 | gpt-5.6-terra | 50 | $2 | 0.1 | 6 |
 | gpt-5.6-luna | 5 | $0.2 | 0.1 | 6 |
 
-GPT-5.6 Sol 为促销价，官方注明至少持续到 2026-11-21。自动审核 `codex-auto-review`、`unknown` 及其他未核实模型默认不定价，允许手动填写。
+GPT-5.6 Sol 保留历史促销预设。其促销现已结束，现价 Credits 125 / 12.5 / 750、美元 $5 / $0.50 / $30（每百万输入 / 缓存 / 输出）；未自动改写历史成本。自动审核 `codex-auto-review`、`unknown` 及其他未核实模型默认不定价，允许手动填写。
 
 - API 缓存写入默认按 30 分钟保留的 1.25×；12 小时保留为 2.5×，需自行调整。单请求输入严格超过 272,000 时，对整个请求输入及缓存应用 2×，输出及推理 1.5×；Fast 另乘 2×。
-- Codex credits 公开费率未单列缓存写入和长上下文加价：本工具明确假设缓存写入 1×、不加长上下文费，可自行修改；GPT-6.2 Astra / Sol 的 Fast 另乘 2×，其余预填模型沿用 2.5×。
+- Codex credits 公开费率未单列缓存写入和长上下文加价：本工具明确假设缓存写入 1×、不加长上下文费，可自行修改；GPT-6.3 Astra、GPT-6.2 Astra / Sol 的 Fast 另乘 2×，其余预填模型沿用 2.5×。
 - 历史日志缺少可靠的服务档位记录，默认按 Standard。设置 Fast 会应用到该模型的全部历史，不声称识别了真实档位。旧版差分可能涵盖多次请求，按单条记录判断长上下文只是近似。
 - 配置统一用于全历史，没有历史价格时段；不含工具服务费、税费、订阅费。默认值不会联网自动更新覆盖用户配置。
 - 配置保存在数据目录 SQLite `settings.pricing`，不改 usage 账本，不需要 schema 升级或历史重扫。源码和发行包只包含公共默认值。
@@ -143,6 +144,8 @@ GPT-5.6 Sol 为促销价，官方注明至少持续到 2026-11-21。自动审核
 接口：`GET /api/pricing` 读取配置、默认值及来源；`POST /api/pricing` 保存 `models`、`credit_reference: {name, credits}` 与原始 `revision`（名称 1–80 字符，额度大于 0 且不超过 1e12），需要同源 JSON 和 `X-Token-Lens: 1`。总览、Session、Turn 接口同时返回顶层 `credit_reference`，与本次估算读取同一份配置。旧版本缺少此设置时默认 50,400，旧客户端省略该字段时保留现有配置。各用量接口增加 `costs.credits` / `costs.usd`，含 total、五类 breakdown、priced_requests、unpriced_requests 和 unpriced_tokens。所有记录未定价时 total 为 null；空结果或明确免费时为 0。单请求另含实际用于估算的 effective_rates、mode 和 long_context。
 
 官方来源：[GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)、[Codex credits](https://learn.chatgpt.com/docs/pricing)、[Fast](https://learn.chatgpt.com/docs/agent-configuration/speed)、[API 缓存规则](https://developers.openai.com/api/docs/guides/prompt-caching)、[Astra](https://developers.openai.com/api/docs/models/gpt-6-astra)、[Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol)、[Terra](https://developers.openai.com/api/docs/models/gpt-5.6-terra)、[Luna](https://developers.openai.com/api/docs/models/gpt-5.6-luna)。
+
+GPT-6.3 Astra 的 Plus / Pro / Business 套餐内用量为 6.2 Astra 的 3 倍，标价不变。每模型新增 `allowance_multiplier`，6.3 默认 1/3（参考估算），其他模型 1，可在费率页修改。请求及聚合的 `costs.credits.reference_total` 是套餐占比分子，按各模型 Credits × 倍率后求和；Credits、美元仍按标价显示，分母保留用户设置。旧客户端省略倍率时保留当前值；未定价仍未知，不当作免费。三倍用量没有官方公布的结束日期。Business Fast 原价优惠截至 2026-12-31，按需手动设置，不自动识别账户。
 
 ## GitHub 自动发布
 

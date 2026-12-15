@@ -1,5 +1,15 @@
 # Token Lens · 安装与使用
 
+## v0.2.23 GPT-6.3 Astra 与套餐折算
+
+新增 `gpt-6.3-astra`。2026-12-15 核对，每百万 tokens 的 Standard 标价：Credits 输入 / 缓存 / 输出 **200 / 10 / 1,000**；API 美元 **$8 / $0.40 / $40**，30 分钟缓存写入 $10，Fast 2×，严格超过 272,000 输入时整条请求输入及缓存 2×、输出 1.5×。推理包含于输出。
+
+Plus / Pro / Business 的 6.3 套餐内用量提高 3 倍，与购买 Credits 和 API 标价不同。新增每模型可配置的“套餐参考消耗倍率”，6.3 默认 1/3（依据三倍用量推算，仅为参考），其他模型 1。仅套餐占比使用折算后分子，不修改 Credits 标价、美元或套餐分母；混合模型按各自倍率汇总。API `costs.credits.reference_total` 返回折算分子。旧客户端保存时保留已设倍率；配置仍统一应用历史，不是实际账单。
+
+官方未为三倍用量公布结束日期。Business Fast 按 Standard 的优惠截至 2026-12-31，按需手动修改 Credits Fast 倍率为 1，不自动应用到个人套餐。6.3 不支持 Ultrafast。GPT-5.6 Sol 的旧促销已结束，页面说明已纠正；其历史预设和已保存费率保留，未自动改写历史成本。
+
+来源：[官方发布](https://openai.com/index/introducing-gpt-6-3-astra/)、[Codex 费率](https://learn.chatgpt.com/docs/pricing)、[API 费率](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。
+
 ## v0.2.22 Mid-turn steering 对话兼容
 
 同一 Turn 中途追加的输入继续归在当前 Turn；统计依赖原始用量记录及 response_id 去重，不为一条 steering 消息额外虚构 Token。修复原生 response_item 与旧版 event_msg 混合时，事件形式追加输入被整类丢弃的问题，改为按角色与正文逐条、一对一去除镜像；保留真实重复指令。

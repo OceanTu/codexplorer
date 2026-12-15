@@ -6,7 +6,7 @@ import re
 
 UNITS = ('credits', 'usd')
 PARTS = ('input', 'cached', 'cache_write', 'output', 'reasoning')
-VERIFIED_AT = '2026-11-18'
+VERIFIED_AT = '2026-12-15'
 DEFAULT_CREDIT_REFERENCE = dict(name='7 天 ×20 套餐等价', credits=50400)
 SOURCES = [
     ('Pro 用量更新（2026-10-30 核对）', 'https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers'),
@@ -14,7 +14,7 @@ SOURCES = [
     ('Codex Fast', 'https://learn.chatgpt.com/docs/agent-configuration/speed'),
     ('缓存规则', 'https://developers.openai.com/api/docs/guides/prompt-caching'),
 ] + [(name, 'https://developers.openai.com/api/docs/models/' + name)
-     for name in ('gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna')]
+     for name in ('gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna')]
 
 
 def rate(base=None, output=1, api=False, cached=.1):
@@ -28,10 +28,11 @@ def rate(base=None, output=1, api=False, cached=.1):
 
 
 def defaults():
-    return [dict(model=name, mode='standard', credits=dict(rate(credits, output, cached=cached),
-                 fast_multiplier=2 if name in ('gpt-6.2-astra', 'gpt-6.2-sol') else 2.5),
+    return [dict(model=name, mode='standard', allowance_multiplier=1/3 if name=='gpt-6.3-astra' else 1, credits=dict(rate(credits, output, cached=cached),
+                 fast_multiplier=2 if name in ('gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol') else 2.5),
                  usd=rate(usd, output, True, cached=cached))
-            for name, credits, usd, output, cached in [('gpt-6.2-astra', 200, 8, 5, .05),
+            for name, credits, usd, output, cached in [('gpt-6.3-astra', 200, 8, 5, .05),
+                ('gpt-6.2-astra', 200, 8, 5, .05),
                 ('gpt-6.2-sol', 50, 2, 5, .05),
                 ('gpt-6-astra', 250, 10, 5, .1),
                 ('gpt-6.1-sol', 50, 2, 5, .05),
@@ -43,7 +44,7 @@ def defaults():
 
 def blank_model(name):
     # Unknown models have no base price and no presumed long-context surcharge.
-    return dict(model=name, mode='standard', credits=dict(rate(), fast_multiplier=1),
+    return dict(model=name, mode='standard', allowance_multiplier=1, credits=dict(rate(), fast_multiplier=1),
                 usd=dict(rate(), fast_multiplier=1))
 
 
@@ -62,7 +63,10 @@ def validate(models):
         seen.add(name)
         if model.get('mode') not in ('standard', 'fast'):
             raise ValueError('估算模式必须为 standard 或 fast')
-        normalized = dict(model=name, mode=model['mode'])
+        allowance = model.get('allowance_multiplier', 1/3 if name=='gpt-6.3-astra' else 1)
+        if isinstance(allowance, bool) or not isinstance(allowance, (int, float)) or not math.isfinite(allowance) or not 0 <= allowance <= 1000000:
+            raise ValueError('套餐参考消耗倍率须为 0–1,000,000 的有限数字')
+        normalized = dict(model=name, mode=model['mode'], allowance_multiplier=allowance)
         for unit in UNITS:
             source = model.get(unit)
             if not isinstance(source, dict) or set(source) != set(rate()):
@@ -106,6 +110,8 @@ class Pricing:
         saved = json.loads(raw) if raw else {}
         models = {m['model']: m for m in defaults()}
         models.update({m['model']: m for m in saved.get('models', [])})
+        for name, model in models.items():
+            model.setdefault('allowance_multiplier', 1/3 if name=='gpt-6.3-astra' else 1)
         observed = [r[0] for r in self.con.execute('SELECT DISTINCT model FROM usage ORDER BY model')]
         for name in observed:
             models.setdefault(name, blank_model(name))
@@ -125,6 +131,10 @@ class Pricing:
             current = self.settings()
             if payload.get('revision') != current['revision']:
                 raise ValueError('配置已在其他页面更新，请重新加载后再保存')
+            current_models = {m['model']:m for m in current['models']}
+            for source, model in zip(payload['models'], models):
+                if 'allowance_multiplier' not in source and model['model'] in current_models:
+                    model['allowance_multiplier'] = current_models[model['model']]['allowance_multiplier']
             # Older browser clients omit this field; preserve the saved reference.
             reference = validate_credit_reference(payload.get('credit_reference', current['credit_reference']))
             encoded = json.dumps(dict(version=2, models=models, credit_reference=reference),
@@ -164,6 +174,8 @@ class Pricing:
                 unpriced_tokens=0 if priced else row.get('total_tokens', i+o),
                 reason='' if priced else 'invalid_subsets' if not valid else 'missing_rate',
                 effective_rates=effective, mode=model['mode'] if model else 'standard', long_context=long)
+        credits = result['credits']
+        credits['reference_total'] = credits['total'] * model.get('allowance_multiplier', 1) if credits['total'] is not None else None
         return result
 
 
@@ -179,4 +191,7 @@ def aggregate_costs(rows):
                            unpriced_tokens=sum(c['unpriced_tokens'] for c in costs),
                            breakdown={p: math.fsum(c['breakdown'][p] for c in costs) for p in PARTS},
                            agent_total=math.fsum(r['costs'][unit]['total'] or 0 for r in rows if r['is_agent']))
+    result['credits']['reference_total'] = math.fsum(
+        r['costs']['credits'].get('reference_total', r['costs']['credits']['total']) or 0 for r in rows
+    ) if result['credits']['total'] is not None else None
     return result

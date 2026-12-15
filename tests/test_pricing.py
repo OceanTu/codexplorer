@@ -264,7 +264,7 @@ class PricingTests(unittest.TestCase):
 
     def test_gpt62_imported_usage_priced_and_filtered_without_duplicate_reasoning(self):
         records = [event('session_meta', dict(id='s', session_id='s', cwd='/project'))]
-        for i, model in enumerate(('gpt-6.2-astra', 'gpt-6.2-sol')):
+        for i, model in enumerate(('gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra')):
             turn = 't%s' % i
             records += [event('turn_context', dict(turn_id=turn, model=model)),
                         event('token_usage_record', dict(response_id='r62-%s' % i,
@@ -274,7 +274,7 @@ class PricingTests(unittest.TestCase):
         Importer(self.con, self.home).scan(self.data)
         api = API(self.con)
         for i, (model, credits, usd) in enumerate((('gpt-6.2-astra', 14.8, .592),
-                                                   ('gpt-6.2-sol', 3.7, .148))):
+                                                   ('gpt-6.2-sol', 3.7, .148), ('gpt-6.3-astra', 14.8, .592))):
             with self.subTest(model=model):
                 turn = api.turn('s', 't%s' % i, {})
                 overview = api.overview({'model': model})['summary']
@@ -284,6 +284,44 @@ class PricingTests(unittest.TestCase):
                     self.assertAlmostEqual(row['costs']['usd']['total'], usd)
                 self.assertEqual(overview['requests'], 1)
                 self.assertEqual(overview['costs']['credits']['unpriced_requests'], 0)
+
+    def test_gpt63_list_prices_and_separate_subscription_reference(self):
+        from codex_usage.pricing import Pricing, aggregate_costs
+        p = Pricing(self.con)
+        row = dict(model='gpt-6.3-astra', is_agent=False, **tokens(100000, 80000, 10000, 8000))
+        c = p.estimate(row)
+        self.assertAlmostEqual(c['credits']['total'], 14.8)
+        self.assertAlmostEqual(c['usd']['total'], .592)
+        self.assertAlmostEqual(c['credits']['reference_total'], 14.8 / 3)
+        other = dict(model='gpt-6.2-sol', is_agent=True, **tokens(100000, 80000, 10000, 8000))
+        total = aggregate_costs([dict(row, costs=c), dict(other, costs=p.estimate(other))])
+        self.assertAlmostEqual(total['credits']['total'], 18.5)
+        self.assertAlmostEqual(total['credits']['reference_total'], 14.8 / 3 + 3.7)
+        config = p.settings()
+        m = next(m for m in config['models'] if m['model'] == row['model'])
+        m['mode'] = 'fast'
+        p.save(config)
+        c = p.estimate(row)
+        self.assertAlmostEqual(c['credits']['total'], 29.6)
+        self.assertAlmostEqual(c['credits']['reference_total'], 29.6 / 3)
+        self.assertAlmostEqual(c['usd']['total'], 1.184)
+        self.assertAlmostEqual(p.estimate(dict(row, input_tokens=272001))['usd']['total'], 7.472032)
+
+    def test_allowance_multiplier_roundtrip_validation_and_old_clients(self):
+        from codex_usage.pricing import Pricing
+        p = Pricing(self.con)
+        config = p.settings()
+        m = next(m for m in config['models'] if m['model'] == 'gpt-6.2-sol')
+        m['allowance_multiplier'] = .5
+        saved = p.save(config)
+        self.assertEqual(next(m for m in saved['models'] if m['model']=='gpt-6.2-sol')['allowance_multiplier'], .5)
+        for m in saved['models']: m.pop('allowance_multiplier', None)
+        saved = p.save(saved)
+        self.assertEqual(next(m for m in saved['models'] if m['model']=='gpt-6.2-sol')['allowance_multiplier'], .5)
+        for bad in (-1, True, None, float('nan'), float('inf')):
+            import copy
+            config = copy.deepcopy(saved); config['models'][0]['allowance_multiplier'] = bad
+            with self.subTest(value=bad), self.assertRaises(ValueError): p.save(config)
 
 
 if __name__ == '__main__':
